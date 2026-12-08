@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pelican Riding a Bicycle</title>
+<style>
+  html,body{margin:0;height:100%;background:#0e1116;display:flex;align-items:center;justify-content:center;overflow:hidden}
+  canvas{
+    display:block;
+    width:min(100vw, calc(100vh * 900 / 520));
+    height:min(100vh, calc(100vw * 520 / 900));
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const canvas=document.getElementById('c');
+const ctx=canvas.getContext('2d');
+const W=900,H=520,GROUND_Y=440,R=72;
+const RH={x:240,y:GROUND_Y-R},FH={x:620,y:GROUND_Y-R},BB={x:410,y:365};
+const CRANK=40,HIP={x:382,y:258},L1=90,L2=84;
+const OMEGA_C=2*Math.PI/1.4, OMEGA_W=2*Math.PI/1.8, V=OMEGA_W*R;
+let scroll=0;
+const dpr=Math.max(1,window.devicePixelRatio||1);
+canvas.width=W*dpr;canvas.height=H*dpr;
+ctx.setTransform(dpr,0,0,dpr,0,0);
+
+const clouds=[
+  {x:80,y:95,s:1.0,sp:.22},
+  {x:330,y:60,s:.75,sp:.18},
+  {x:620,y:110,s:1.15,sp:.26},
+  {x:200,y:150,s:.6,sp:.45},
+  {x:500,y:165,s:.85,sp:.5},
+  {x:760,y:140,s:.7,sp:.42}
+];
+
+function line(a,b){ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();}
+function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+function wrapX(base,sp,m){const p=W+2*m;return ((((base-scroll*sp)%p)+p)%p)-m;}
+
+function solveLeg(hip,foot,l1,l2){
+  let dx=foot.x-hip.x,dy=foot.y-hip.y,d=Math.hypot(dx,dy);
+  const mx=l1+l2-.5; if(d>mx)d=mx; if(d<.001)d=.001;
+  const ux=dx/d,uy=dy/d;
+  const a=(l1*l1-l2*l2+d*d)/(2*d);
+  let h2=l1*l1-a*a; if(h2<0)h2=0; const h=Math.sqrt(h2);
+  const mxp=hip.x+a*ux,myp=hip.y+a*uy;
+  const pax=-uy,pay=ux;
+  const kA={x:mxp+h*pax,y:myp+h*pay};
+  const kB={x:mxp-h*pax,y:myp-h*pay};
+  return kA.x>=kB.x?kA:kB;
+}
+
+function drawSky(){
+  const g=ctx.createLinearGradient(0,0,0,GROUND_Y);
+  g.addColorStop(0,'#7ec8f2');g.addColorStop(1,'#dcf1fb');
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,GROUND_Y);
+}
+function drawSun(){
+  const x=792,y=82,r=44;
+  const g=ctx.createRadialGradient(x,y,8,x,y,r*2.1);
+  g.addColorStop(0,'rgba(255,238,150,.95)');g.addColorStop(1,'rgba(255,238,150,0)');
+  ctx.fillStyle=g;ctx.beginPath();ctx.arc(x,y,r*2.1,0,7);ctx.fill();
+  ctx.fillStyle='#ffe27a';ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fill();
+}
+function drawCloud(x,y,s){
+  ctx.save();ctx.translate(x,y);ctx.scale(s,s);
+  ctx.fillStyle='rgba(255,255,255,.95)';
+  ctx.beginPath();
+  ctx.arc(0,0,20,0,7);ctx.arc(22,-9,24,0,7);ctx.arc(48,0,18,0,7);ctx.arc(24,9,22,0,7);
+  ctx.fill();ctx.restore();
+}
+function drawClouds(){for(const c of clouds)drawCloud(wrapX(c.x,c.sp,120),c.y,c.s);}
+function drawHills(){
+  ctx.fillStyle='#a7d7a9';
+  ctx.beginPath();ctx.moveTo(0,GROUND_Y);
+  for(let x=0;x<=W;x+=8){
+    const y=GROUND_Y-72-(26*Math.sin((x+scroll*.3)/150)+13*Math.sin((x+scroll*.3)/61+2));
+    ctx.lineTo(x,y);
+  }
+  ctx.lineTo(W,GROUND_Y);ctx.closePath();ctx.fill();
+}
+function drawTree(x,baseY){
+  ctx.fillStyle='#8d6e63';ctx.fillRect(x-4,baseY-36,8,36);
+  ctx.fillStyle='#57a861';
+  ctx.beginPath();ctx.arc(x,baseY-50,21,0,7);ctx.arc(x-15,baseY-39,15,0,7);ctx.arc(x+15,baseY-39,15,0,7);ctx.fill();
+}
+function drawTrees(){
+  const sp=175,off=(scroll*.6)%sp;
+  for(let i=-1;i<W/sp+2;i++)drawTree(i*sp-off,GROUND_Y-6);
+}
+function drawRoad(){
+  ctx.fillStyle='#6ab04c';ctx.fillRect(0,GROUND_Y-8,W,8);
+  ctx.fillStyle='#4b515c';ctx.fillRect(0,GROUND_Y,W,H-GROUND_Y);
+  ctx.fillStyle='#c9ced6';ctx.fillRect(0,GROUND_Y,W,3);
+  ctx.fillStyle='#f2d16b';
+  const dlen=48,gap=42,per=dlen+gap,off=scroll%per,y=GROUND_Y+42;
+  for(let x=-per;x<W+per;x+=per)ctx.fillRect(x-off,y,dlen,7);
+}
+
+function drawWheel(c,ang){
+  ctx.strokeStyle='#2b2d33';ctx.lineWidth=11;ctx.beginPath();ctx.arc(c.x,c.y,R,0,7);ctx.stroke();
+  ctx.strokeStyle='#cfd4dc';ctx.lineWidth=4;ctx.beginPath();ctx.arc(c.x,c.y,R-8,0,7);ctx.stroke();
+  ctx.strokeStyle='#9aa0ab';ctx.lineWidth=2;
+  const n=12;
+  for(let i=0;i<n;i++){const a=ang+i*2*Math.PI/n;ctx.beginPath();ctx.moveTo(c.x,c.y);ctx.lineTo(c.x+(R-9)*Math.cos(a),c.y+(R-9)*Math.sin(a));ctx.stroke();}
+  ctx.fillStyle='#6b7280';ctx.beginPath();ctx.arc(c.x,c.y,7,0,7);ctx.fill();
+}
+function drawChain(){
+  ctx.strokeStyle='#5b6270';ctx.lineWidth=4;
+  line({x:BB.x,y:BB.y-24},{x:RH.x,y:RH.y-12});
+  line({x:BB.x,y:BB.y+24},{x:RH.x,y:RH.y+12});
+  ctx.lineWidth=5;ctx.beginPath();ctx.arc(BB.x,BB.y,24,0,7);ctx.stroke();
+  ctx.lineWidth=4;ctx.beginPath();ctx.arc(RH.x,RH.y,12,0,7);ctx.stroke();
+}
+function drawFrame(){
+  ctx.strokeStyle='#e63946';ctx.lineWidth=7;ctx.lineCap='round';
+  line(BB,{x:393,y:272});
+  line({x:393,y:272},{x:575,y:262});
+  line({x:575,y:262},BB);
+  line(RH,{x:393,y:272});
+  line(RH,BB);
+  line({x:575,y:262},FH);
+  line({x:575,y:262},{x:585,y:248});
+  ctx.strokeStyle='#37474f';ctx.lineWidth=6;
+  line({x:585,y:248},{x:601,y:252});
+  ctx.fillStyle='#37474f';rr(373,262,42,10,5);ctx.fill();
+}
+function drawPedal(p,c){ctx.fillStyle=c;rr(p.x-14,p.y-4,28,9,3);ctx.fill();}
+function drawFarCrank(P2){
+  ctx.lineCap='round';
+  ctx.strokeStyle='#22303a';ctx.lineWidth=6;line(BB,P2);drawPedal(P2,'#22303a');
+}
+function drawNearCrank(P1){
+  ctx.lineCap='round';
+  ctx.strokeStyle='#37474f';ctx.lineWidth=8;line(BB,P1);drawPedal(P1,'#37474f');
+  ctx.fillStyle='#37474f';ctx.beginPath();ctx.arc(BB.x,BB.y,6,0,7);ctx.fill();
+}
+
+function drawFoot(p,c){
+  ctx.fillStyle=c;
+  ctx.beginPath();ctx.ellipse(p.x+3,p.y-7,12,6,0,0,7);ctx.fill();
+  ctx.strokeStyle=c;ctx.lineWidth=3;ctx.lineCap='round';
+  for(let i=-1;i<=1;i++){ctx.beginPath();ctx.moveTo(p.x+10,p.y-7);ctx.lineTo(p.x+19,p.y-7+i*4);ctx.stroke();}
+}
+function drawLeg(hip,foot,c,w1,w2){
+  const k=solveLeg(hip,foot,L1,L2);
+  ctx.lineCap='round';
+  ctx.strokeStyle=c;ctx.lineWidth=w1;ctx.beginPath();ctx.moveTo(hip.x,hip.y);ctx.lineTo(k.x,k.y);ctx.stroke();
+  ctx.lineWidth=w2;ctx.beginPath();ctx.moveTo(k.x,k.y);ctx.lineTo(foot.x,foot.y);ctx.stroke();
+  drawFoot(foot,c);
+}
+function drawBody(by){
+  const y=by;
+  ctx.fillStyle='#eef2f6';ctx.beginPath();ctx.moveTo(336,222+y);ctx.lineTo(296,241+y);ctx.lineTo(334,252+y);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#f7fafc';ctx.beginPath();ctx.ellipse(378,224+y,58,40,0,0,7);ctx.fill();
+  ctx.fillStyle='#dfe6ec';ctx.beginPath();ctx.ellipse(372,222+y,40,24,0,0,7);ctx.fill();
+  ctx.strokeStyle='#c7d0da';ctx.lineWidth=2;
+  ctx.beginPath();ctx.moveTo(352,214+y);ctx.quadraticCurveTo(372,224+y,392,220+y);ctx.stroke();
+  ctx.strokeStyle='#f7fafc';ctx.lineWidth=22;ctx.lineCap='round';
+  ctx.beginPath();ctx.moveTo(416,214+y);ctx.quadraticCurveTo(452,206+y,470,160+y);ctx.stroke();
+  ctx.fillStyle='#f7fafc';ctx.beginPath();ctx.arc(480,150+y,21,0,7);ctx.fill();
+  ctx.fillStyle='#f2a65a';ctx.beginPath();ctx.moveTo(491,140+y);ctx.lineTo(569,150+y);ctx.lineTo(501,159+y);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#f6bd8a';ctx.beginPath();ctx.moveTo(501,158+y);ctx.quadraticCurveTo(530,182+y,562,157+y);ctx.quadraticCurveTo(531,163+y,501,158+y);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#20242b';ctx.beginPath();ctx.arc(484,146+y,3.6,0,7);ctx.fill();
+  ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(485,145,1.2,0,7);ctx.fill();
+  ctx.strokeStyle='#f7fafc';ctx.lineWidth=16;ctx.lineCap='round';
+  ctx.beginPath();ctx.moveTo(410,212+y);ctx.quadraticCurveTo(500,232+y,578,250+y);ctx.stroke();
+}
+
+let t0=null;
+function frame(now){
+  if(t0===null)t0=now;
+  const t=(now-t0)/1000;
+  scroll=V*t;
+  const th=OMEGA_C*t,phi=OMEGA_W*t,by=2.5*Math.sin(2*th);
+  const P1={x:BB.x+CRANK*Math.cos(th),y:BB.y+CRANK*Math.sin(th)};
+  const P2={x:BB.x-CRANK*Math.cos(th),y:BB.y-CRANK*Math.sin(th)};
+  const hip={x:HIP.x,y:HIP.y+by};
+  ctx.clearRect(0,0,W,H);
+  drawSky();drawSun();drawClouds();drawHills();drawTrees();drawRoad();
+  ctx.fillStyle='rgba(0,0,0,.16)';ctx.beginPath();ctx.ellipse(430,GROUND_Y+8,235,13,0,0,7);ctx.fill();
+  drawFarCrank(P2);
+  drawLeg(hip,P2,'#b9857a',7,5);
+  drawWheel(RH,phi);drawWheel(FH,phi);drawChain();drawFrame();
+  drawNearCrank(P1);
+  drawBody(by);
+  drawLeg(hip,P1,'#d59a8c',9,7);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

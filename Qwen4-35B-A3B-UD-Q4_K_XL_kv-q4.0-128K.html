@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pelican Riding a Bicycle</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #87ceeb; }
+  svg { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<svg id="scene" viewBox="0 0 900 500" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#aee7f7"/>
+      <stop offset="1" stop-color="#eafaff"/>
+    </linearGradient>
+  </defs>
+
+  <!-- sky -->
+  <rect width="900" height="452" fill="url(#sky)"/>
+  <circle cx="790" cy="72" r="38" fill="#ffd75e"/>
+
+  <!-- scrolling clouds -->
+  <g id="clouds" fill="#ffffff" opacity="0.95">
+    <g id="cloud0"><ellipse cx="0" cy="0" rx="46" ry="18"/><ellipse cx="-32" cy="8" rx="30" ry="14"/><ellipse cx="30" cy="8" rx="34" ry="15"/></g>
+    <g id="cloud1"><ellipse cx="0" cy="0" rx="38" ry="15"/><ellipse cx="-26" cy="7" rx="24" ry="11"/><ellipse cx="26" cy="7" rx="26" ry="12"/></g>
+    <g id="cloud2"><ellipse cx="0" cy="0" rx="52" ry="20"/><ellipse cx="-36" cy="9" rx="32" ry="15"/><ellipse cx="36" cy="9" rx="36" ry="16"/></g>
+  </g>
+
+  <!-- ground -->
+  <rect y="430" width="900" height="22" fill="#8bc34a"/>
+  <rect y="452" width="900" height="48" fill="#565660"/>
+  <path id="dashes" d="M -120 476 H 1020" stroke="#f4f4f4" stroke-width="6" stroke-dasharray="46 34"/>
+
+  <g id="bikeAndBird">
+    <ellipse cx="382" cy="456" rx="200" ry="9" fill="rgba(0,0,0,0.18)"/>
+
+    <!-- wheels -->
+    <g transform="translate(250,382)">
+      <circle r="70" fill="none" stroke="#2b2b2b" stroke-width="10"/>
+      <circle r="58" fill="none" stroke="#9aa0a6" stroke-width="4"/>
+      <g id="spokesR" stroke="#c3c8ce" stroke-width="2">
+        <line x1="-58" y1="0" x2="58" y2="0"/>
+        <line x1="-29" y1="-50.2" x2="29" y2="50.2"/>
+        <line x1="-29" y1="50.2" x2="29" y2="-50.2"/>
+      </g>
+      <circle r="6" fill="#444"/>
+    </g>
+    <g transform="translate(510,382)">
+      <circle r="70" fill="none" stroke="#2b2b2b" stroke-width="10"/>
+      <circle r="58" fill="none" stroke="#9aa0a6" stroke-width="4"/>
+      <g id="spokesF" stroke="#c3c8ce" stroke-width="2">
+        <line x1="-58" y1="0" x2="58" y2="0"/>
+        <line x1="-29" y1="-50.2" x2="29" y2="50.2"/>
+        <line x1="-29" y1="50.2" x2="29" y2="-50.2"/>
+      </g>
+      <circle r="6" fill="#444"/>
+    </g>
+
+    <!-- far crank + far pedal -->
+    <line id="crankFarArm" x1="380" y1="382" x2="380" y2="350" stroke="#555" stroke-width="7" stroke-linecap="round"/>
+    <g id="pedalFar"><rect x="-11" y="-3" width="22" height="6" rx="2" fill="#111"/></g>
+
+    <!-- far leg -->
+    <path id="legFar" d="" fill="none" stroke="#cf8f1e" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- frame -->
+    <g stroke="#c0392b" stroke-width="9" stroke-linecap="round" fill="none">
+      <path d="M250 382 L380 382"/>
+      <path d="M380 382 L338 268"/>
+      <path d="M338 272 L250 382"/>
+      <path d="M340 268 L468 256"/>
+      <path d="M380 382 L472 262"/>
+      <path d="M468 250 L478 274"/>
+      <path d="M478 274 L510 382"/>
+    </g>
+    <path d="M468 252 Q456 224 486 230" stroke="#333" stroke-width="6" fill="none" stroke-linecap="round"/>
+    <line x1="336" y1="262" x2="340" y2="272" stroke="#333" stroke-width="6"/>
+    <ellipse cx="330" cy="257" rx="26" ry="7" fill="#333"/>
+    <!-- drivetrain -->
+    <line x1="380" y1="366" x2="250" y2="375" stroke="#555" stroke-width="3"/>
+    <line x1="380" y1="398" x2="250" y2="389" stroke="#555" stroke-width="3"/>
+    <circle cx="380" cy="382" r="16" fill="none" stroke="#444" stroke-width="4"/>
+    <circle cx="250" cy="382" r="8" fill="none" stroke="#444" stroke-width="3"/>
+
+    <!-- pelican -->
+    <g id="bird">
+      <path d="M248 200 L192 176 L206 216 L244 228 Z" fill="#f4f4f4" stroke="#dcdcdc" stroke-width="2"/>
+      <ellipse cx="300" cy="212" rx="64" ry="42" fill="#ffffff" stroke="#e0e0e0" stroke-width="2" transform="rotate(-8 300 212)"/>
+      <g id="wing">
+        <path d="M262 192 Q336 182 344 226 Q300 252 254 228 Q248 206 262 192 Z" fill="#f2f2f2" stroke="#cfcfcf" stroke-width="2"/>
+      </g>
+      <path d="M348 198 Q386 176 408 140" stroke="#ffffff" stroke-width="20" fill="none" stroke-linecap="round"/>
+      <circle cx="416" cy="128" r="21" fill="#ffffff" stroke="#e0e0e0" stroke-width="2"/>
+      <path d="M432 130 C452 184 512 176 540 150 L434 124 Z" fill="#f6a821" stroke="#d88f12" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M428 118 L548 148 L430 132 Z" fill="#f7bf3f" stroke="#d8951a" stroke-width="2" stroke-linejoin="round"/>
+      <circle cx="424" cy="122" r="3.5" fill="#222"/>
+    </g>
+
+    <!-- near leg -->
+    <path id="legNear" d="" fill="none" stroke="#f5a623" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- near crank + near pedal -->
+    <line id="crankNearArm" x1="380" y1="382" x2="380" y2="414" stroke="#333" stroke-width="7" stroke-linecap="round"/>
+    <circle cx="380" cy="382" r="5" fill="#333"/>
+    <g id="pedalNear"><rect x="-11" y="-3" width="22" height="6" rx="2" fill="#222"/></g>
+  </g>
+</svg>
+
+<script>
+(function () {
+  var BB = { x: 380, y: 382 };   // bottom bracket
+  var CRANK = 32;                // crank radius
+  var HIP = { x: 342, y: 252 };  // pelican hip
+  var L1 = 82, L2 = 96;          // thigh, shin lengths
+
+  var spokesR = document.getElementById('spokesR');
+  var spokesF = document.getElementById('spokesF');
+  var bird = document.getElementById('bird');
+  var wing = document.getElementById('wing');
+  var dashes = document.getElementById('dashes');
+  var legFar = document.getElementById('legFar');
+  var legNear = document.getElementById('legNear');
+  var crankFarArm = document.getElementById('crankFarArm');
+  var crankNearArm = document.getElementById('crankNearArm');
+  var pedalFar = document.getElementById('pedalFar');
+  var pedalNear = document.getElementById('pedalNear');
+  var clouds = [
+    { el: document.getElementById('cloud0'), x: 130, y: 72, s: 26 },
+    { el: document.getElementById('cloud1'), x: 430, y: 128, s: 17 },
+    { el: document.getElementById('cloud2'), x: 720, y: 58, s: 34 }
+  ];
+
+  // Two-bone IK: knee bends forward (toward +x, direction of travel)
+  function knee(hx, hy, px, py) {
+    var dx = px - hx, dy = py - hy;
+    var d = Math.hypot(dx, dy);
+    d = Math.min(d, L1 + L2 - 0.5);
+    var a = Math.atan2(dy, dx);
+    var cosA = (L1 * L1 + d * d - L2 * L2) / (2 * L1 * d);
+    var A = Math.acos(Math.max(-1, Math.min(1, cosA)));
+    var k1x = hx + L1 * Math.cos(a + A), k1y = hy + L1 * Math.sin(a + A);
+    var k2x = hx + L1 * Math.cos(a - A), k2y = hy + L1 * Math.sin(a - A);
+    return (k1x > k2x) ? [k1x, k1y] : [k2x, k2y];
+  }
+
+  function legPath(hx, hy, px, py) {
+    var k = knee(hx, hy, px, py);
+    return 'M' + hx + ' ' + hy + ' L' + k[0].toFixed(2) + ' ' + k[1].toFixed(2) +
+           ' L' + px.toFixed(2) + ' ' + py.toFixed(2) +
+           ' M' + (px - 6).toFixed(2) + ' ' + (py + 1).toFixed(2) +
+           ' L' + (px + 16).toFixed(2) + ' ' + (py + 4).toFixed(2);
+  }
+
+  var crank = 0, wheel = 0, dashOff = 0;
+  var last = performance.now();
+
+  function tick(now) {
+    var dt = Math.min((now - last) / 1000, 0.05);
+    last = now;
+
+    crank += 2.6 * dt;   // pedal cadence (rad/s)
+    wheel += 3.6 * dt;   // wheel spin (rad/s)
+    dashOff = (dashOff + 260 * dt) % 80;
+    dashes.setAttribute('stroke-dashoffset', dashOff);
+
+    var wdeg = (wheel * 180 / Math.PI) % 360;
+    spokesR.setAttribute('transform', 'rotate(' + wdeg + ')');
+    spokesF.setAttribute('transform', 'rotate(' + wdeg + ')');
+
+    // pedals on opposite sides of the crank
+    var nx = BB.x + CRANK * Math.cos(crank), ny = BB.y + CRANK * Math.sin(crank);
+    var fx = BB.x - CRANK * Math.cos(crank), fy = BB.y - CRANK * Math.sin(crank);
+
+    crankNearArm.setAttribute('x2', nx); crankNearArm.setAttribute('y2', ny);
+    crankFarArm.setAttribute('x2', fx);  crankFarArm.setAttribute('y2', fy);
+    pedalNear.setAttribute('transform', 'translate(' + nx + ',' + ny + ')');
+    pedalFar.setAttribute('transform', 'translate(' + fx + ',' + fy + ')');
+
+    // body bob synced with pedaling
+    var bob = Math.sin(crank) * 2.5;
+    bird.setAttribute('transform', 'translate(0,' + bob.toFixed(2) + ')');
+    wing.setAttribute('transform', 'rotate(' + (Math.sin(crank * 1.5) * 7).toFixed(2) + ' 268 200)');
+
+    // legs stay glued to the pedals (hips bob with the body)
+    legNear.setAttribute('d', legPath(HIP.x, HIP.y + bob, nx, ny));
+    legFar.setAttribute('d', legPath(HIP.x, HIP.y + bob, fx, fy));
+
+    // clouds drift left, wrapping around
+    for (var i = 0; i < clouds.length; i++) {
+      var c = clouds[i];
+      c.x -= c.s * dt;
+      if (c.x < -180) c.x = 1000;
+      c.el.setAttribute('transform', 'translate(' + c.x + ',' + c.y + ')');
+    }
+
+    requestAnimationFrame(tick);
+  }
+
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pelican on a Bicycle</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: #87CEEB; overflow: hidden; display: flex; justify-content: center; align-items: center; height: 100vh; }
+canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+function resize() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+resize();
+window.addEventListener('resize', resize);
+
+let time = 0;
+let scrollOffset = 0;
+
+// Colors
+const COLORS = {
+  sky: '#87CEEB',
+  grass: '#4CAF50',
+  road: '#555555',
+  roadLine: '#FFFFFF',
+  bikeFrame: '#D32F2F',
+  bikeWheel: '#333333',
+  bikeSpoke: '#999999',
+  bikeSeat: '#333333',
+  pelicanBody: '#FFFFFF',
+  pelicanBeak: '#FF9800',
+  pelicanEye: '#000000',
+  pelicanLeg: '#FF9800',
+  cloud: '#FFFFFF',
+  sun: '#FFD700',
+  tree: '#2E7D32',
+  treeTrunk: '#795548'
+};
+
+// Bicycle geometry
+const BIKE = {
+  wheelRadius: 55,
+  wheelCenterY: 0,
+  bottomBracketY: -120,
+  seatPostAngle: 0.85,
+  seatX: 0,
+  seatY: -200,
+  handleX: 110,
+  handleY: -195,
+  crankLength: 35,
+  chainringRadius: 18
+};
+
+function drawSky() {
+  const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  grad.addColorStop(0, '#1E88E5');
+  grad.addColorStop(0.5, '#87CEEB');
+  grad.addColorStop(0.75, '#B3E5FC');
+  grad.addColorStop(1, '#E1F5FE');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+}
+
+function drawSun() {
+  const sunX = canvas.width - 150;
+  const sunY = 100;
+  ctx.fillStyle = COLORS.sun;
+  ctx.beginPath();
+  ctx.arc(sunX, sunY, 45, 0, Math.PI * 2);
+  ctx.fill();
+  // Sun rays
+  ctx.strokeStyle = COLORS.sun;
+  ctx.lineWidth = 3;
+  for (let i = 0; i < 12; i++) {
+    const angle = (i / 12) * Math.PI * 2 + time * 0.1;
+    ctx.beginPath();
+    ctx.moveTo(sunX + Math.cos(angle) * 55, sunY + Math.sin(angle) * 55);
+    ctx.lineTo(sunX + Math.cos(angle) * 75, sunY + Math.sin(angle) * 75);
+    ctx.stroke();
+  }
+}
+
+function drawCloud(x, y, scale) {
+  ctx.fillStyle = COLORS.cloud;
+  ctx.globalAlpha = 0.9;
+  ctx.beginPath();
+  ctx.arc(x, y, 30 * scale, 0, Math.PI * 2);
+  ctx.arc(x + 25 * scale, y - 10 * scale, 25 * scale, 0, Math.PI * 2);
+  ctx.arc(x + 50 * scale, y, 30 * scale, 0, Math.PI * 2);
+  ctx.arc(x + 20 * scale, y + 5 * scale, 22 * scale, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
+function drawClouds() {
+  const clouds = [
+    { x: 100, y: 60, s: 1.2 },
+    { x: 400, y: 90, s: 0.9 },
+    { x: 700, y: 50, s: 1.5 },
+    { x: 1000, y: 80, s: 1.0 },
+    { x: 1300, y: 65, s: 1.3 },
+    { x: 1600, y: 45, s: 0.8 },
+    { x: 1900, y: 75, s: 1.1 },
+  ];
+
+  for (const c of clouds) {
+    const cx = ((c.x - scrollOffset * 0.2) % (canvas.width + 300)) + 150;
+    drawCloud(cx, c.y, c.s);
+  }
+}
+
+function drawMountains() {
+  ctx.fillStyle = '#5C6BC0';
+  ctx.beginPath();
+  ctx.moveTo(0, canvas.height * 0.6);
+  for (let x = 0; x <= canvas.width + 200; x += 100) {
+    const mx = ((x - scrollOffset * 0.05) % (canvas.width + 400) + canvas.width + 400) % (canvas.width + 400) - 200;
+    const my = canvas.height * 0.6 - Math.sin(mx * 0.008) * 60 - Math.cos(mx * 0.013) * 40;
+    ctx.lineTo(mx, my);
+  }
+  ctx.lineTo(canvas.width + 200, canvas.height * 0.6);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawTrees() {
+  const treePositions = [50, 250, 450, 650, 850, 1050, 1250, 1450, 1650, 1850, 2050];
+  for (const tx of treePositions) {
+    const x = ((tx - scrollOffset * 0.3) % (canvas.width + 200)) + 100;
+    const baseY = canvas.height * 0.65;
+
+    // Trunk
+    ctx.fillStyle = COLORS.treeTrunk;
+    ctx.fillRect(x - 6, baseY - 50, 12, 50);
+
+    // Foliage layers
+    ctx.fillStyle = COLORS.tree;
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      const fy = baseY - 50 - i * 20;
+      const fw = 35 - i * 5;
+      ctx.moveTo(x, fy - 25);
+      ctx.lineTo(x + fw, fy + 10);
+      ctx.lineTo(x - fw, fy + 10);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+}
+
+function drawRoad() {
+  const roadY = canvas.height * 0.68;
+  // Road surface
+  ctx.fillStyle = COLORS.road;
+  ctx.fillRect(0, roadY, canvas.width, canvas.height - roadY);
+
+  // Road edge
+  ctx.fillStyle = '#777777';
+  ctx.fillRect(0, roadY - 3, canvas.width, 6);
+
+  // Grass
+  ctx.fillStyle = COLORS.grass;
+  ctx.fillRect(0, roadY + 20, canvas.width, canvas.height - roadY);
+
+  // Road markings
+  ctx.strokeStyle = COLORS.roadLine;
+  ctx.lineWidth = 3;
+  ctx.setLineDash([30, 20]);
+  ctx.lineDashOffset = -scrollOffset * 2;
+  ctx.beginPath();
+  ctx.moveTo(0, roadY + 55);
+  ctx.lineTo(canvas.width, roadY + 55);
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function drawWheel(cx, cy, radius, rotation) {
+  // Tire
+  ctx.strokeStyle = COLORS.bikeWheel;
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Inner tire line
+  ctx.strokeStyle = '#555555';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius - 3, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Hub
+  ctx.fillStyle = '#888888';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Spokes
+  ctx.strokeStyle = COLORS.bikeSpoke;
+  ctx.lineWidth = 1.5;
+  for (let i = 0; i < 12; i++) {
+    const angle = (i / 12) * Math.PI * 2 + rotation;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(angle) * 8, cy + Math.sin(angle) * 8);
+    ctx.lineTo(cx + Math.cos(angle) * (radius - 5), cy + Math.sin(angle) * (radius - 5));
+    ctx.stroke();
+  }
+}
+
+function drawBicycle(bx, by) {
+  const crankAngle = time * 3;
+  const wheelRotation = time * 3;
+
+  // Wheel positions
+  const rearWheelX = bx - 80;
+  const rearWheelY = by + BIKE.wheelCenterY;
+  const frontWheelX = bx + 100;
+  const frontWheelY = by + BIKE.wheelCenterY;
+
+  // Bottom bracket
+  const bbX = bx;
+  const bbY = by + BIKE.bottomBracketY;
+
+  // Draw wheels
+  drawWheel(rearWheelX, rearWheelY, BIKE.wheelRadius, wheelRotation);
+  drawWheel(frontWheelX, frontWheelY, BIKE.wheelRadius, wheelRotation);
+
+  // Frame - down tube
+  ctx.strokeStyle = COLORS.bikeFrame;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(bbX, bbY);
+  ctx.lineTo(bx + 20, by + BIKE.bottomBracketY - 60);
+  ctx.stroke();
+
+  // Frame - seat tube
+  const seatTubeAngle = -0.7;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(bbX, bbY);
+  ctx.lineTo(bbX + Math.cos(seatTubeAngle) * 90, bbY + Math.sin(seatTubeAngle) * 90);
+  ctx.stroke();
+
+  // Frame - top tube
+  const seatTopX = bbX + Math.cos(seatTubeAngle) * 90;
+  const seatTopY = bbY + Math.sin(seatTubeAngle) * 90;
+  ctx.beginPath();
+  ctx.moveTo(seatTopX, seatTopY);
+  ctx.lineTo(frontWheelX - 30, frontWheelY - 40);
+  ctx.stroke();
+
+  // Frame - seat stay
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(bbX, bbY);
+  ctx.lineTo(rearWheelX, rearWheelY);
+  ctx.stroke();
+
+  // Frame - chain stay
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(bbX, bbY);
+  ctx.lineTo(rearWheelX, rearWheelY);
+  ctx.stroke();
+
+  // Frame - fork
+  ctx.strokeStyle = COLORS.bikeFrame;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(frontWheelX - 30, frontWheelY - 40);
+  ctx.lineTo(frontWheelX, frontWheelY);
+  ctx.stroke();
+
+  // Handlebar stem
+  ctx.strokeStyle = '#666666';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(frontWheelX - 30, frontWheelY - 40);
+  ctx.lineTo(frontWheelX - 10, frontWheelY - 60);
+  ctx.stroke();
+
+  // Handlebar
+  ctx.strokeStyle = '#333333';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(frontWheelX - 25, frontWheelY - 65);
+  ctx.lineTo(frontWheelX + 10, frontWheelY - 55);
+  ctx.stroke();
+
+  // Seat
+  ctx.fillStyle = COLORS.bikeSeat;
+  ctx.beginPath();
+  ctx.ellipse(seatTopX + 5, seatTopY + 2, 18, 6, -0.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Chainring
+  ctx.fillStyle = '#777777';
+  ctx.beginPath();
+  ctx.arc(bbX, bbY, BIKE.chainringRadius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Pedals and crank
+  const pedal1X = bbX + Math.cos(crankAngle) * BIKE.crankLength;
+  const pedal1Y = bbY + Math.sin(crankAngle) * BIKE.crankLength;
+  const pedal2X = bbX + Math.cos(crankAngle + Math.PI) * BIKE.crankLength;
+  const pedal2Y = bbY + Math.sin(crankAngle + Math.PI) * BIKE.crankLength;
+
+  // Crank arms
+  ctx.strokeStyle = '#666666';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(bbX, bbY);
+  ctx.lineTo(pedal1X, pedal1Y);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(bbX, bbY);
+  ctx.lineTo(pedal2X, pedal2Y);
+  ctx.stroke();
+
+  // Pedal platforms
+  ctx.fillStyle = '#444444';
+  ctx.fillRect(pedal1X - 8, pedal1Y - 3, 16, 6);
+  ctx.fillRect(pedal2X - 8, pedal2Y - 3, 16, 6);
+
+  // Store pedal positions for pelican foot attachment
+  window._pedalPositions = {
+    pedal1: { x: pedal1X, y: pedal1Y },
+    pedal2: { x: pedal2X, y: pedal2Y },
+    bb: { x: bbX, y: bbY }
+  };
+}
+
+function drawPelican(bx, by) {
+  const crankAngle = time * 3;
+  const ped = window._pedalPositions || { pedal1: { x: 0, y: 0 }, pedal2: { x: 0, y: 0 }, bb: { x: 0, y: 0 } };
+
+  const seatTopX = bx + Math.cos(-0.7) * 90;
+  const seatTopY = by + BIKE.bottomBracketY + Math.sin(-0.7) * 90;
+
+  // Pelican body position (sitting on seat)
+  const pelicanX = seatTopX + 5;
+  const pelicanY = seatTopY - 35;
+
+  // Body
+  ctx.fillStyle = COLORS.pelicanBody;
+  ctx.beginPath();
+  ctx.ellipse(pelicanX, pelicanY, 28, 35, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#DDDDDD';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Wing
+  ctx.fillStyle = '#F5F5F5';
+  ctx.beginPath();
+  ctx.ellipse(pelicanX - 5, pelicanY - 5, 18, 25, 0.15, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#EEEEEE';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Wing detail - folded wing line
+  ctx.strokeStyle = '#CCCCCC';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(pelicanX - 15, pelicanY - 15);
+  ctx.quadraticCurveTo(pelicanX + 5, pelicanY, pelicanX - 15, pelicanY + 15);
+  ctx.stroke();
+
+  // Neck
+  ctx.fillStyle = COLORS.pelicanBody;
+  ctx.beginPath();
+  ctx.moveTo(pelicanX + 15, pelicanY - 20);
+  ctx.quadraticCurveTo(pelicanX + 35, pelicanY - 40, pelicanX + 40, pelicanY - 55);
+  ctx.quadraticCurveTo(pelicanX + 35, pelicanY - 40, pelicanX + 10, pelicanY - 30);
+  ctx.closePath();
+  ctx.fill();
+
+  // Head
+  ctx.fillStyle = COLORS.pelicanBody;
+  ctx.beginPath();
+  ctx.arc(pelicanX + 38, pelicanY - 58, 14, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#DDDDDD';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Beak (upper mandible)
+  ctx.fillStyle = COLORS.pelicanBeak;
+  ctx.beginPath();
+  ctx.moveTo(pelicanX + 48, pelicanY - 62);
+  ctx.lineTo(pelicanX + 85, pelicanY - 50);
+  ctx.lineTo(pelicanX + 48, pelicanY - 55);
+  ctx.closePath();
+  ctx.fill();
+
+  // Beak line
+  ctx.strokeStyle = '#E65100';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(pelicanX + 48, pelicanY - 58);
+  ctx.lineTo(pelicanX + 82, pelicanY - 51);
+  ctx.stroke();
+
+  // Pouch (lower mandible)
+  ctx.fillStyle = '#FFCC80';
+  ctx.beginPath();
+  ctx.moveTo(pelicanX + 48, pelicanY - 55);
+  ctx.quadraticCurveTo(pelicanX + 65, pelicanY - 30, pelicanX + 80, pelicanY - 45);
+  ctx.quadraticCurveTo(pelicanX + 65, pelicanY - 40, pelicanX + 48, pelicanY - 50);
+  ctx.closePath();
+  ctx.fill();
+
+  // Eye
+  ctx.fillStyle = COLORS.pelicanEye;
+  ctx.beginPath();
+  ctx.arc(pelicanX + 44, pelicanY - 62, 3, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Eye highlight
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.arc(pelicanX + 45, pelicanY - 63, 1, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Tail feathers
+  ctx.fillStyle = '#F0F0F0';
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath();
+    ctx.moveTo(pelicanX - 25, pelicanY - 10 + i * 8);
+    ctx.lineTo(pelicanX - 45, pelicanY - 20 + i * 10);
+    ctx.lineTo(pelicanX - 30, pelicanY - 5 + i * 8);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // === LEGS (attached to pedals) ===
+  // Active leg (pedal1) and passive leg (pedal2)
+  const legActiveX = ped.pedal1.x;
+  const legActiveY = ped.pedal1.y;
+  const legPassiveX = ped.pedal2.x;
+  const legPassiveY = ped.pedal2.y;
+
+  // Calculate hip position
+  const hipX = pelicanX;
+  const hipY = pelicanY + 25;
+
+  // Draw active leg
+  drawLeg(hipX, hipY, legActiveX, legActiveY, '#FF9800', true);
+
+  // Draw passive leg
+  drawLeg(hipX, hipY, legPassiveX, legPassiveY, '#FFB74D', false);
+}
+
+function drawLeg(hipX, hipY, footX, footY, color, isActive) {
+  // Calculate knee position (midpoint with bend)
+  const midX = (hipX + footX) / 2;
+  const midY = (hipY + footY) / 2;
+
+  // Knee offset for natural bend
+  const dx = footX - hipX;
+  const dy = footY - hipY;
+  const bendAmount = 25;
+  const bendX = -dy * bendAmount / Math.sqrt(dx * dx + dy * dy);
+  const bendY = dx * bendAmount / Math.sqrt(dx * dx + dy * dy);
+
+  const kneeX = midX + bendX;
+  const kneeY = midY + bendY;
+
+  // Thigh
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 7;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(hipX, hipY);
+  ctx.quadraticCurveTo(kneeX, kneeY, footX, footY);
+  ctx.stroke();
+
+  // Thigh highlight
+  if (isActive) {
+    ctx.strokeStyle = '#FFA726';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(hipX, hipY);
+    ctx.quadraticCurveTo(kneeX, kneeY, footX, footY);
+    ctx.stroke();
+  }
+
+  // Foot/paw on pedal
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.ellipse(footX, footY + 2, 8, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Toe lines
+  ctx.strokeStyle = '#E65100';
+  ctx.lineWidth = 1;
+  for (let i = -1; i <= 1; i++) {
+    ctx.beginPath();
+    ctx.moveTo(footX + i * 3, footY + 5);
+    ctx.lineTo(footX + i * 5, footY + 10);
+    ctx.stroke();
+  }
+}
+
+function drawBirdInSky() {
+  const birdCount = 5;
+  for (let i = 0; i < birdCount; i++) {
+    const bx = ((i * 300 + 50 - scrollOffset * 0.15) % (canvas.width + 200)) + 100;
+    const by = 120 + i * 40 + Math.sin(time * 2 + i) * 10;
+    const wingAngle = Math.sin(time * 5 + i * 2) * 0.5;
+
+    ctx.strokeStyle = '#333333';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(bx - 10, by);
+    ctx.quadraticCurveTo(bx - 5, by + Math.sin(wingAngle) * 10 - 5, bx, by);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(bx + 10, by);
+    ctx.quadraticCurveTo(bx + 5, by + Math.sin(-wingAngle) * 10 - 5, bx, by);
+    ctx.stroke();
+  }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  drawSky();
+  drawSun();
+  drawClouds();
+  drawBirdInSky();
+  drawMountains();
+  drawTrees();
+  drawRoad();
+
+  // Bicycle and pelican position
+  const bikeX = canvas.width * 0.45;
+  const bikeY = canvas.height * 0.68 - BIKE.wheelRadius;
+
+  drawBicycle(bikeX, bikeY);
+  drawPelican(bikeX, bikeY);
+}
+
+function birdsInSky() {
+  drawBirdInSky();
+}
+
+function animate() {
+  time += 0.016;
+  scrollOffset += 3;
+
+  draw();
+
+  requestAnimationFrame(animate);
+}
+
+animate();
+</script>
+</body>
+</html>

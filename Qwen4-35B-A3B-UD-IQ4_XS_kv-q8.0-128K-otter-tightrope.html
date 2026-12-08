@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Great Otter Tightrope Act</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #06283d; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+"use strict";
+/* ============================================================
+   SEA OTTER ON A TIGHTROPE — single file, zero dependencies
+   - Rope sags dynamically under the wheel's exact contact point
+     (point-load catenary solved by bisection, spring-smoothed)
+   - Wheel rolls without slipping (dTheta = vx*dt/r), tilts to
+     rope tangent; pedals are hub-fixed, feet locked on via
+     two-bone IK with knees bending toward travel direction
+   - Body/tail counter-tilt for balance; 3 glowing balls fly
+     true parabolic arcs (ballistic integration, constant g),
+     alternating left/right paws in a cascade
+   ============================================================ */
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const TAU = Math.PI * 2;
+let W = 0, H = 0, DPR = 1;
+
+/* ---------- geometry (recomputed on resize) ---------- */
+let xL, xR, anchorY, seaY, ropeLen, sagCap;
+let rWheel, crankR, seatH, grav, bodyH, bodyW, handLX, handLY, ballR, thigh, shin;
+function layout() {
+  xL = W * 0.13; xR = W * 0.87;
+  anchorY = H * 0.42; seaY = H * 0.84;
+  ropeLen = (xR - xL) * 1.045;          // fixed rope length -> sag
+  sagCap = H * 0.26;
+  rWheel = H * 0.058; crankR = rWheel * 0.62; seatH = H * 0.02;
+  grav = H * 1.5;                        // px/s^2 for the juggling arcs
+  bodyH = H * 0.115; bodyW = H * 0.08;
+  handLX = bodyW * 1.2; handLY = -bodyH * 1.12;
+  ballR = H * 0.024;
+  thigh = H * 0.085; shin = H * 0.085;
+}
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  layout();
+}
+window.addEventListener('resize', resize);
+
+/* ---------- helpers ---------- */
+const rot = (x, y, a) => { const c = Math.cos(a), s = Math.sin(a); return { x: x * c - y * s, y: x * s + y * c }; };
+const clamp = (v, a, b) => v < a ? a : (v > b ? b : v);
+
+/* two-bone IK: hip (hx,hy) -> foot (fx,fy); returns knee position.
+   bend = -1 puts the knee on the +x side, bend = +1 on the -x side. */
+function ik(hx, hy, fx, fy, a, b, bend) {
+  const dx = fx - hx, dy = fy - hy;
+  const d = clamp(Math.hypot(dx, dy), Math.abs(a - b) + 0.5, a + b - 0.5);
+  const ang = Math.atan2(dy, dx);
+  const A = Math.acos(clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1));
+  const ka = ang + A * bend;
+  return { x: hx + a * Math.cos(ka), y: hy + a * Math.sin(ka) };
+}
+
+/* ---------- rope physics: point load sag ----------
+   The rope is two taut segments anchor->load->anchor whose total
+   length is fixed. Given the load's x (the wheel contact point),
+   the load's y is solved so that segment lengths sum to ropeLen. */
+function solveNodeY(nx) {
+  const f = y => Math.hypot(nx - xL, y - anchorY) + Math.hypot(xR - nx, y - anchorY);
+  let hi = anchorY + sagCap * 1.8;
+  if (f(hi) < ropeLen) return hi;               // rope pulled taut
+  let lo = anchorY;                              // f(anchorY) = span < ropeLen
+  for (let i = 0; i < 34; i++) { const m = (lo + hi) / 2; if (f(m) < ropeLen) lo = m; else hi = m; }
+  return (lo + hi) / 2;
+}
+function ropeY(x) {
+  if (x <= contactX) { const u = (x - xL) / Math.max(1, contactX - xL); return anchorY + (contactY - anchorY) * u; }
+  const u = (x - contactX) / Math.max(1, xR - contactX); return contactY + (anchorY - contactY) * u;
+}
+
+/* ---------- state ---------- */
+let t = 0, last = 0;
+let contactX = 0, contactY = 0, nodeVel = 0;   // load point + elastic spring
+let prevP = null, tan = { x: 1, y: 0 }, dirSign = 1, wheelTheta = 0;
+let bodyTilt = 0, Bo = { x: 0, y: 0 }, hip = { x: 0, y: 0 };
+let ped0 = { x: 0, y: 0 }, ped1 = { x: 0, y: 0 };
+let Cw = { x: 0, y: 0 };
+
+/* ---------- juggling balls ---------- */
+const BALL_COLS = ['#ff5e78', '#3ddad7', '#ffc94d'];
+let balls = [];
+function initBalls() {
+  balls = BALL_COLS.map((c, i) => ({
+    col: c, state: 'held', hand: i % 2, holdT: 0.25 + i * 0.35,
+    x: 0, y: 0, vx: 0, vy: 0, ft: 0, T: 0.9, trail: [], pulse: i * 2.1
+  }));
+}
+function handWorld(i) {
+  const lx = (i === 0 ? -1 : 1) * handLX;
+  const ly = handLY + Math.sin(t * 2.6 + i * 2.4) * H * 0.007;
+  const p = rot(lx * dirSign, ly, bodyTilt);
+  return { x: Bo.x + p.x, y: Bo.y + p.y };
+}
+function updateBalls(dt) {
+  for (const b of balls) {
+    if (b.state === 'held') {
+      const h = handWorld(b.hand);
+      b.x = h.x; b.y = h.y - ballR * 0.4;
+      b.holdT -= dt;
+      if (b.holdT <= 0) {
+        // launch velocity so the ball arrives exactly at the opposite paw:
+        // x(t)=sx+vx t,  y(t)=sy+vy t+g t^2/2  ->  true parabola
+        const tgt = handWorld(1 - b.hand);
+        b.vx = (tgt.x - b.x) / b.T;
+        b.vy = (tgt.y - b.y) / b.T - 0.5 * grav * b.T;
+        b.state = 'fly'; b.ft = 0; b.trail = [];
+      }
+    } else {
+      b.ft += dt;
+      b.vy += grav * dt;            // constant gravity => parabolic arc
+      b.x += b.vx * dt; b.y += b.vy * dt;
+      b.trail.push({ x: b.x, y: b.y });
+      if (b.trail.length > 12) b.trail.shift();
+      if (b.ft >= b.T) {            // caught by the opposite paw
+        b.state = 'held'; b.hand = 1 - b.hand;
+        b.holdT = 0.2 + Math.random() * 0.28; b.trail = [];
+      }
+    }
+  }
+}
+
+/* ---------- simulation step ---------- */
+function update(dt) {
+  // driver sweeps left-right; contact point tracks it with elastic lag
+  const mid = (xL + xR) / 2, amp = (xR - xL) * 0.34;
+  const drive = mid + amp * Math.sin(t * 0.5);
+  contactX += (drive - contactX) * Math.min(1, dt * 7);
+
+  // dynamic sag: spring-damper toward the solved point-load depth
+  const targetY = solveNodeY(contactX);
+  nodeVel += ((targetY - contactY) * 90 - nodeVel * 9) * dt;
+  contactY += nodeVel * dt;
+
+  const P = { x: contactX, y: contactY };
+  if (prevP) {
+    const vx = (P.x - prevP.x) / dt, vyy = (P.y - prevP.y) / dt;
+    const sp = Math.hypot(vx, vyy);
+    if (sp > 4) tan = { x: vx / sp, y: vyy / sp };
+    if (Math.abs(vx) > 6) dirSign = vx > 0 ? 1 : -1;
+    // rolling without slipping along the rope: omega = v / r
+    wheelTheta += vx * dt / rWheel;
+  }
+  prevP = P;
+
+  // upward normal of the rope at the contact point
+  let nx = tan.y, ny = -tan.x;
+  if (ny > 0) { nx = -nx; ny = -ny; }
+  Cw = { x: P.x + nx * rWheel, y: P.y + ny * rWheel };
+
+  // body tilt: follow rope slope + subtle balancing sway
+  let slope = Math.atan2(tan.y, tan.x);
+  if (slope > Math.PI / 2) slope -= Math.PI;
+  if (slope < -Math.PI / 2) slope += Math.PI;
+  bodyTilt = slope * 0.55 + 0.06 * Math.sin(t * 1.7) + 0.04 * Math.sin(t * 0.61 + 2);
+  Bo = { x: Cw.x + nx * (rWheel + seatH), y: Cw.y + ny * (rWheel + seatH) };
+  hip = { x: Bo.x, y: Bo.y + H * 0.01 };
+
+  // pedals are fixed to the wheel hub, 180 deg apart
+  ped0 = { x: Cw.x + crankR * Math.cos(wheelTheta), y: Cw.y + crankR * Math.sin(wheelTheta) };
+  ped1 = { x: Cw.x - crankR * Math.cos(wheelTheta), y: Cw.y - crankR * Math.sin(wheelTheta) };
+
+  updateBalls(dt);
+}
+
+/* ---------- drawing ---------- */
+function drawSky() {
+  const g = ctx.createLinearGradient(0, 0, 0, seaY);
+  g.addColorStop(0, '#7fc4dd'); g.addColorStop(0.6, '#a8dcec'); g.addColorStop(1, '#d8f2f7');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, seaY);
+  // sun
+  const sx = W * 0.8, sy = H * 0.15, sr = H * 0.05;
+  const sg = ctx.createRadialGradient(sx, sy, sr * 0.2, sx, sy, sr * 3);
+  sg.addColorStop(0, 'rgba(255,240,190,0.9)'); sg.addColorStop(1, 'rgba(255,240,190,0)');
+  ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(sx, sy, sr * 3, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#fff3c4'; ctx.beginPath(); ctx.arc(sx, sy, sr, 0, TAU); ctx.fill();
+  // drifting clouds
+  ctx.fillStyle = 'rgba(255,255,255,0.8)';
+  const clouds = [[0.12, 0.1, 1.0, 14], [0.45, 0.2, 0.7, 9], [0.72, 0.07, 1.2, 18]];
+  for (const [ox, oy, s, sp] of clouds) {
+    const cx = ((ox * W + t * sp) % (W + 300)) - 150, cy = oy * H, u = H * 0.03 * s;
+    ctx.beginPath();
+    ctx.arc(cx, cy, u, 0, TAU); ctx.arc(cx + u * 1.4, cy - u * 0.4, u * 1.1, 0, TAU);
+    ctx.arc(cx + u * 2.8, cy, u * 0.9, 0, TAU); ctx.fill();
+  }
+}
+function drawSea() {
+  const g = ctx.createLinearGradient(0, seaY, 0, H);
+  g.addColorStop(0, '#2a7fb8'); g.addColorStop(1, '#0a3550');
+  ctx.fillStyle = g; ctx.fillRect(0, seaY, W, H - seaY);
+  for (let k = 0; k < 3; k++) {
+    ctx.fillStyle = 'rgba(255,255,255,' + (0.05 + k * 0.025) + ')';
+    ctx.beginPath(); ctx.moveTo(0, seaY + k * H * 0.035);
+    for (let x = 0; x <= W; x += 8)
+      ctx.lineTo(x, seaY + k * H * 0.035 + Math.sin(x * 0.015 + t * (1 + k * 0.35) + k * 2) * H * 0.006);
+    ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath(); ctx.fill();
+  }
+}
+function drawPole(px) {
+  ctx.fillStyle = 'rgba(255,255,255,0.25)';
+  ctx.beginPath(); ctx.ellipse(px, seaY + 6, H * 0.035, H * 0.007, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#7a4a2b';
+  ctx.fillRect(px - H * 0.007, anchorY - H * 0.02, H * 0.014, seaY - anchorY + H * 0.03);
+  ctx.fillStyle = '#5d3a24';
+  ctx.fillRect(px - H * 0.007, anchorY - H * 0.02, H * 0.004, seaY - anchorY + H * 0.03);
+  // fluttering flag
+  ctx.fillStyle = '#e74c3c';
+  ctx.beginPath();
+  ctx.moveTo(px + H * 0.007, anchorY - H * 0.018);
+  ctx.lineTo(px + H * 0.007 + H * 0.035 + H * 0.004 * Math.sin(t * 4), anchorY - H * 0.01 + H * 0.003 * Math.sin(t * 4 + 1));
+  ctx.lineTo(px + H * 0.007, anchorY - H * 0.002);
+  ctx.closePath(); ctx.fill();
+  // anchor ring
+  ctx.strokeStyle = '#333'; ctx.lineWidth = Math.max(2, H * 0.004);
+  ctx.beginPath(); ctx.arc(px, anchorY, H * 0.008, 0, TAU); ctx.stroke();
+}
+function drawRope() {
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  ctx.strokeStyle = '#3b2b20'; ctx.lineWidth = Math.max(2, H * 0.0045);
+  ctx.beginPath(); ctx.moveTo(xL, ropeY(xL));
+  for (let x = xL; x <= xR; x += 6) ctx.lineTo(x, ropeY(x));
+  ctx.lineTo(xR, ropeY(xR)); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,235,200,0.35)'; ctx.lineWidth = Math.max(1, H * 0.0018);
+  ctx.beginPath(); ctx.moveTo(xL, ropeY(xL) - 1.5);
+  for (let x = xL; x <= xR; x += 6) ctx.lineTo(x, ropeY(x) - 1.5);
+  ctx.lineTo(xR, ropeY(xR) - 1.5); ctx.stroke();
+}
+function drawUnicycle() {
+  // seat
+  ctx.save(); ctx.translate(Bo.x, Bo.y); ctx.rotate(bodyTilt);
+  ctx.fillStyle = '#8a5a3b';
+  ctx.beginPath(); ctx.ellipse(0, 0, rWheel * 0.55, H * 0.008, 0, 0, TAU); ctx.fill();
+  ctx.restore();
+  // wheel (spokes show rotation)
+  ctx.save(); ctx.translate(Cw.x, Cw.y);
+  ctx.lineWidth = rWheel * 0.26; ctx.strokeStyle = '#2b2b2b';
+  ctx.beginPath(); ctx.arc(0, 0, rWheel * 0.87, 0, TAU); ctx.stroke();
+  ctx.lineWidth = rWheel * 0.09; ctx.strokeStyle = '#d84f4f';
+  ctx.beginPath(); ctx.arc(0, 0, rWheel * 0.72, 0, TAU); ctx.stroke();
+  ctx.strokeStyle = '#e8e8e8'; ctx.lineWidth = Math.max(1.5, H * 0.0022);
+  for (let k = 0; k < 8; k++) {
+    const a = wheelTheta + k * Math.PI / 4;
+    ctx.beginPath(); ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(a) * rWheel * 0.72, Math.sin(a) * rWheel * 0.72); ctx.stroke();
+  }
+  ctx.fillStyle = '#555'; ctx.beginPath(); ctx.arc(0, 0, rWheel * 0.15, 0, TAU); ctx.fill();
+  ctx.restore();
+  // cranks + pedals (pedal bar stays along the rope tangent)
+  ctx.strokeStyle = '#444'; ctx.lineWidth = Math.max(3, H * 0.005); ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(Cw.x, Cw.y); ctx.lineTo(ped0.x, ped0.y); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(Cw.x, Cw.y); ctx.lineTo(ped1.x, ped1.y); ctx.stroke();
+  ctx.strokeStyle = '#1c1c1c'; ctx.lineWidth = H * 0.011;
+  const pl = H * 0.032;
+  for (const p of [ped0, ped1]) {
+    ctx.beginPath();
+    ctx.moveTo(p.x - tan.x * pl / 2, p.y - tan.y * pl / 2);
+    ctx.lineTo(p.x + tan.x * pl / 2, p.y + tan.y * pl / 2);
+    ctx.stroke();
+  }
+}
+function drawLeg(foot, dark) {
+  // knee bends toward the direction of travel
+  const k = ik(hip.x, hip.y, foot.x, foot.y, thigh, shin, -dirSign);
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = dark ? '#6b4226' : '#8a5a3b';
+  ctx.lineWidth = H * 0.021;
+  ctx.beginPath(); ctx.moveTo(hip.x, hip.y); ctx.lineTo(k.x, k.y); ctx.stroke();
+  ctx.lineWidth = H * 0.016;
+  ctx.beginPath(); ctx.moveTo(k.x, k.y); ctx.lineTo(foot.x, foot.y); ctx.stroke();
+  ctx.fillStyle = '#4a2e1a';
+  ctx.beginPath(); ctx.ellipse(foot.x, foot.y - H * 0.006, H * 0.018, H * 0.011, 0, 0, TAU); ctx.fill();
+}
+function drawOtterBody() {
+  ctx.save();
+  ctx.translate(Bo.x, Bo.y); ctx.rotate(bodyTilt); ctx.scale(dirSign, 1);
+
+  // tail: tapered curve, wags against the body tilt for balance
+  const wag = 0.55 * Math.sin(t * 2.2) - bodyTilt * 1.8;
+  const tb = { x: -bodyW * 0.3, y: -bodyH * 0.18 };
+  const a0 = 2.35 + wag * 0.35;
+  const tip = { x: tb.x + Math.cos(a0) * bodyH * 0.95, y: tb.y + Math.sin(a0) * bodyH * 0.95 };
+  const ctrl = { x: tb.x + Math.cos(a0 + 0.55) * bodyH * 0.5, y: tb.y + Math.sin(a0 + 0.55) * bodyH * 0.5 };
+  ctx.lineCap = 'round';
+  let prev = tb;
+  for (let i = 1; i <= 14; i++) {
+    const u = i / 14, iu = 1 - u;
+    const px = iu * iu * tb.x + 2 * iu * u * ctrl.x + u * u * tip.x;
+    const py = iu * iu * tb.y + 2 * iu * u * ctrl.y + u * u * tip.y;
+    ctx.strokeStyle = '#7a4a2b';
+    ctx.lineWidth = bodyW * 0.42 * (1 - u) + 1.5;
+    ctx.beginPath(); ctx.moveTo(prev.x, prev.y); ctx.lineTo(px, py); ctx.stroke();
+    prev = { x: px, y: py };
+  }
+
+  // torso + belly
+  ctx.fillStyle = '#8a5a3b';
+  ctx.beginPath(); ctx.ellipse(0, -bodyH * 0.5, bodyW * 0.56, bodyH * 0.58, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#d9b98c';
+  ctx.beginPath(); ctx.ellipse(bodyW * 0.1, -bodyH * 0.42, bodyW * 0.34, bodyH * 0.44, 0, 0, TAU); ctx.fill();
+
+  // head
+  const hx = bodyW * 0.16, hy = -bodyH * 1.12, hr = bodyW * 0.46;
+  ctx.fillStyle = '#8a5a3b';
+  ctx.beginPath(); ctx.arc(hx - hr * 0.55, hy - hr * 0.75, hr * 0.28, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(hx + hr * 0.5, hy - hr * 0.8, hr * 0.28, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#5d3a24';
+  ctx.beginPath(); ctx.arc(hx - hr * 0.55, hy - hr * 0.75, hr * 0.13, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(hx + hr * 0.5, hy - hr * 0.8, hr * 0.13, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#8a5a3b';
+  ctx.beginPath(); ctx.arc(hx, hy, hr, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#d9b98c';
+  ctx.beginPath(); ctx.ellipse(hx + hr * 0.55, hy + hr * 0.22, hr * 0.5, hr * 0.36, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#2b1b10';
+  ctx.beginPath(); ctx.arc(hx + hr * 0.95, hy + hr * 0.12, hr * 0.14, 0, TAU); ctx.fill();
+  ctx.strokeStyle = '#2b1b10'; ctx.lineWidth = Math.max(1, hr * 0.06);
+  ctx.beginPath(); ctx.arc(hx + hr * 0.7, hy + hr * 0.38, hr * 0.22, 0.3, Math.PI - 0.6); ctx.stroke();
+  ctx.fillStyle = '#241608';
+  ctx.beginPath(); ctx.arc(hx + hr * 0.25, hy - hr * 0.15, hr * 0.12, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(hx + hr * 0.29, hy - hr * 0.2, hr * 0.04, 0, TAU); ctx.fill();
+  // whiskers
+  ctx.strokeStyle = 'rgba(40,25,10,0.7)'; ctx.lineWidth = 1;
+  for (const dy of [0.02, 0.22, 0.42]) {
+    ctx.beginPath();
+    ctx.moveTo(hx + hr * 0.7, hy + hr * 0.2);
+    ctx.lineTo(hx + hr * 1.7, hy + hr * (dy - 0.15));
+    ctx.stroke();
+  }
+
+  // arms reaching to the juggling hands
+  for (const s of [-1, 1]) {
+    const i = s < 0 ? 0 : 1;
+    const sh = { x: s * bodyW * 0.4, y: -bodyH * 0.8 };
+    const hd = { x: s * handLX, y: handLY + Math.sin(t * 2.6 + i * 2.4) * H * 0.007 };
+    const ct = { x: (sh.x + hd.x) / 2 + s * bodyW * 0.55, y: (sh.y + hd.y) / 2 + bodyH * 0.12 };
+    ctx.strokeStyle = '#7a4a2b'; ctx.lineWidth = H * 0.015; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(sh.x, sh.y); ctx.quadraticCurveTo(ct.x, ct.y, hd.x, hd.y); ctx.stroke();
+    ctx.fillStyle = '#6b4226';
+    ctx.beginPath(); ctx.arc(hd.x, hd.y, H * 0.013, 0, TAU); ctx.fill();
+  }
+  ctx.restore();
+}
+function drawBalls() {
+  for (const b of balls) {
+    // fading trail
+    for (let i = 0; i < b.trail.length; i++) {
+      const u = i / b.trail.length;
+      ctx.globalAlpha = u * 0.3;
+      ctx.fillStyle = b.col;
+      ctx.beginPath(); ctx.arc(b.trail[i].x, b.trail[i].y, ballR * (0.25 + 0.5 * u), 0, TAU); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    const r = ballR * (1 + 0.07 * Math.sin(t * 5 + b.pulse));
+    // outer halo
+    ctx.save(); ctx.globalAlpha = 0.25; ctx.fillStyle = b.col;
+    ctx.beginPath(); ctx.arc(b.x, b.y, r * 2.1, 0, TAU); ctx.fill(); ctx.restore();
+    // glowing core
+    ctx.save();
+    ctx.shadowColor = b.col; ctx.shadowBlur = r * 1.6;
+    const g = ctx.createRadialGradient(b.x - r * 0.35, b.y - r * 0.35, r * 0.1, b.x, b.y, r);
+    g.addColorStop(0, '#ffffff'); g.addColorStop(0.45, b.col); g.addColorStop(1, b.col);
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(b.x, b.y, r, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+}
+function render() {
+  drawSky();
+  drawSea();
+  drawPole(xL); drawPole(xR);
+  drawRope();
+  drawUnicycle();
+  drawLeg(ped0, true);          // far leg
+  drawOtterBody();
+  drawLeg(ped1, false);         // near leg
+  drawBalls();
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.font = H * 0.024 + 'px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('The Great Otter Tightrope Act', W / 2, H * 0.965);
+}
+
+/* ---------- main loop ---------- */
+function frame(now) {
+  const dt = Math.min(0.033, (now - last) / 1000 || 0.016);
+  last = now; t += dt;
+  update(dt);
+  render();
+  requestAnimationFrame(frame);
+}
+resize();
+initBalls();
+contactX = (xL + xR) / 2;
+contactY = solveNodeY(contactX);
+last = performance.now();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

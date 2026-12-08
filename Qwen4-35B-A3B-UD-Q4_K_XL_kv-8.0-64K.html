@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Pelican Riding a Bicycle</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #8ecdf0; }
+  canvas { display: block; margin: 0 auto; }
+</style>
+</head>
+<body>
+<canvas id="scene" width="900" height="520"></canvas>
+<script>
+"use strict";
+const cv = document.getElementById("scene");
+const ctx = cv.getContext("2d");
+const W = cv.width, H = cv.height;
+
+/* ---------- world / geometry ---------- */
+const GROUND   = 430;                 // y of road surface
+const R        = 58;                  // wheel radius
+const REAR     = { x: 265, y: GROUND - R };
+const FRONT    = { x: 575, y: GROUND - R };
+const BB       = { x: 412, y: GROUND - R - 6 };  // bottom bracket (crank center)
+const CRANK_R  = 30;                  // crank arm length
+const HIP      = { x: 352, y: 298 };  // pelican hip (on saddle)
+const LEG1     = 62, LEG2 = 68;       // thigh / shin lengths
+const PEDAL_W  = 26;
+
+/* ---------- scrolling background ---------- */
+const clouds = [
+  { x: 120, y:  80, s: 1.0 },
+  { x: 430, y:  55, s: 0.7 },
+  { x: 720, y: 110, s: 1.2 },
+  { x: 950, y:  70, s: 0.9 },
+];
+const bushes = [
+  { x: 100, w: 90 }, { x: 380, w: 70 }, { x: 640, w: 110 }, { x: 900, w: 80 },
+];
+const roadSpeed = 240;   // px per second
+
+function drawBackground(t) {
+  // sky
+  const sky = ctx.createLinearGradient(0, 0, 0, GROUND);
+  sky.addColorStop(0, "#aee1f9");
+  sky.addColorStop(1, "#e8f7ff");
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, GROUND);
+
+  // sun
+  ctx.fillStyle = "#ffd75e";
+  ctx.beginPath(); ctx.arc(800, 70, 34, 0, 7); ctx.fill();
+  ctx.strokeStyle = "rgba(255,215,94,.6)"; ctx.lineWidth = 3;
+  for (let i = 0; i < 8; i++) {
+    const a = t * 0.3 + i * Math.PI / 4;
+    ctx.beginPath();
+    ctx.moveTo(800 + Math.cos(a) * 42, 70 + Math.sin(a) * 42);
+    ctx.lineTo(800 + Math.cos(a) * 54, 70 + Math.sin(a) * 54);
+    ctx.stroke();
+  }
+
+  // clouds (scroll left, wrap around)
+  ctx.fillStyle = "rgba(255,255,255,.95)";
+  for (const c of clouds) {
+    const x = ((c.x - t * 22 * c.s) % (W + 260) + W + 260) % (W + 260) - 130;
+    const s = c.s;
+    ctx.beginPath();
+    ctx.arc(x,        c.y,      26 * s, 0, 7);
+    ctx.arc(x + 30*s, c.y - 14*s, 32 * s, 0, 7);
+    ctx.arc(x + 66*s, c.y,      26 * s, 0, 7);
+    ctx.arc(x + 33*s, c.y + 10*s, 30 * s, 0, 7);
+    ctx.fill();
+  }
+
+  // distant bushes / hills (scroll faster than clouds)
+  ctx.fillStyle = "#9ccb6e";
+  for (const b of bushes) {
+    const x = ((b.x - t * roadSpeed * 0.35) % (W + 300) + W + 300) % (W + 300) - 150;
+    ctx.beginPath();
+    ctx.ellipse(x, GROUND - 8, b.w, 26, 0, Math.PI, 0);
+    ctx.fill();
+  }
+
+  // road
+  ctx.fillStyle = "#5a5f66";
+  ctx.fillRect(0, GROUND, W, H - GROUND);
+  ctx.fillStyle = "#3f444a";
+  ctx.fillRect(0, GROUND, W, 6);
+
+  // dashed center line (scrolls to show motion)
+  ctx.strokeStyle = "#f5e04c";
+  ctx.lineWidth = 6;
+  ctx.setLineDash([46, 34]);
+  ctx.lineDashOffset = (t * roadSpeed) % 80;
+  ctx.beginPath();
+  ctx.moveTo(0, GROUND + 46);
+  ctx.lineTo(W, GROUND + 46);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // roadside grass tufts (fastest layer)
+  ctx.strokeStyle = "#4c8a3d";
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 14; i++) {
+    const x = ((i * 73 - t * roadSpeed) % (W + 73) + W + 73) % (W + 73) - 36;
+    ctx.beginPath();
+    ctx.moveTo(x, GROUND + 2);
+    ctx.lineTo(x - 4, GROUND - 8);
+    ctx.moveTo(x + 5, GROUND + 2);
+    ctx.lineTo(x + 7, GROUND - 9);
+    ctx.stroke();
+  }
+}
+
+/* ---------- two-bone IK: returns knee position ---------- */
+function solveKnee(hx, hy, px, py, l1, l2) {
+  let dx = px - hx, dy = py - hy;
+  let d = Math.hypot(dx, dy);
+  d = Math.min(d, l1 + l2 - 0.001);          // clamp if over-extended
+  const a = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
+  const h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+  const ux = dx / d, uy = dy / d;
+  const mx = hx + ux * a, my = hy + uy * a;
+  // perpendicular offset, knee points forward (direction of travel)
+  return { x: mx - uy * h, y: my + ux * h };
+}
+
+/* ---------- pelican leg ---------- */
+function drawLeg(hipX, hipY, pedalX, pedalY, color, outline) {
+  const knee = solveKnee(hipX, hipY, pedalX, pedalY, LEG1, LEG2);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 9;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  ctx.moveTo(hipX, hipY);
+  ctx.lineTo(knee.x, knee.y);
+  ctx.lineTo(pedalX, pedalY - 3);   // ankle just above pedal
+  ctx.stroke();
+  // webbed foot gripping the pedal
+  ctx.fillStyle = outline;
+  ctx.beginPath();
+  ctx.ellipse(pedalX + 4, pedalY - 4, 11, 5, 0.15, 0, 7);
+  ctx.fill();
+  if (outline) {
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+}
+
+/* ---------- bicycle ---------- */
+function drawWheel(cx, cy, rot) {
+  // tire
+  ctx.strokeStyle = "#2b2b2b";
+  ctx.lineWidth = 7;
+  ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.stroke();
+  // rim
+  ctx.strokeStyle = "#c8ccd2";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(cx, cy, R - 7, 0, 7); ctx.stroke();
+  // spokes (rotate with wheel)
+  ctx.strokeStyle = "#9aa0a8";
+  ctx.lineWidth = 1.6;
+  for (let i = 0; i < 10; i++) {
+    const a = rot + i * Math.PI / 5;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a) * (R - 8), cy + Math.sin(a) * (R - 8));
+    ctx.stroke();
+  }
+  // hub
+  ctx.fillStyle = "#666";
+  ctx.beginPath(); ctx.arc(cx, cy, 5, 0, 7); ctx.fill();
+}
+
+function drawFrame() {
+  ctx.strokeStyle = "#d23b2f";
+  ctx.lineWidth = 7;
+  ctx.lineCap = "round";
+  const seatTop = { x: 352, y: 288 };
+  const headTop = { x: 548, y: 282 };
+  ctx.beginPath();
+  ctx.moveTo(REAR.x, REAR.y);  ctx.lineTo(BB.x, BB.y);          // chainstay
+  ctx.moveTo(REAR.x, REAR.y);  ctx.lineTo(seatTop.x, seatTop.y);// seat stay
+  ctx.moveTo(BB.x, BB.y);      ctx.lineTo(seatTop.x, seatTop.y);// seat tube
+  ctx.moveTo(BB.x, BB.y);      ctx.lineTo(headTop.x, headTop.y);// down tube
+  ctx.moveTo(seatTop.x, seatTop.y); ctx.lineTo(headTop.x, headTop.y); // top tube
+  ctx.moveTo(headTop.x, headTop.y); ctx.lineTo(FRONT.x, FRONT.y);// fork
+  ctx.stroke();
+  // saddle
+  ctx.fillStyle = "#222";
+  ctx.beginPath();
+  ctx.ellipse(346, 286, 20, 6, -0.08, 0, 7);
+  ctx.fill();
+  // handlebar
+  ctx.strokeStyle = "#222";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(548, 282);
+  ctx.quadraticCurveTo(560, 262, 543, 254);
+  ctx.stroke();
+}
+
+function drawDrivetrain(crankAngle, wheelRot) {
+  // chainring
+  ctx.strokeStyle = "#888";
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(BB.x, BB.y, 16, 0, 7); ctx.stroke();
+  // chain
+  ctx.strokeStyle = "#555";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(BB.x - 4, BB.y - 16);
+  ctx.lineTo(REAR.x, REAR.y - 7);
+  ctx.moveTo(BB.x - 4, BB.y + 16);
+  ctx.lineTo(REAR.x, REAR.y + 7);
+  ctx.stroke();
+  // rear cog
+  ctx.fillStyle = "#777";
+  ctx.beginPath(); ctx.arc(REAR.x, REAR.y, 7, 0, 7); ctx.fill();
+
+  // crank arms + pedals (opposite phase)
+  for (let i = 0; i < 2; i++) {
+    const a = crankAngle + i * Math.PI;
+    const px = BB.x + Math.cos(a) * CRANK_R;
+    const py = BB.y + Math.sin(a) * CRANK_R;
+    ctx.strokeStyle = i === 0 ? "#333" : "#111";
+    ctx.lineWidth = 6;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(BB.x, BB.y);
+    ctx.lineTo(px, py);
+    ctx.stroke();
+    // pedal stays horizontal
+    ctx.fillStyle = i === 0 ? "#222" : "#000";
+    ctx.fillRect(px - PEDAL_W / 2, py - 3, PEDAL_W, 6);
+  }
+  // crank center bolt
+  ctx.fillStyle = "#444";
+  ctx.beginPath(); ctx.arc(BB.x, BB.y, 4.5, 0, 7); ctx.fill();
+}
+
+/* ---------- pelican ---------- */
+function drawPelican(t, bob) {
+  ctx.save();
+  ctx.translate(0, bob);
+
+  // tail feathers
+  ctx.fillStyle = "#e9e9e9";
+  ctx.beginPath();
+  ctx.moveTo(312, 268);
+  ctx.lineTo(282, 252);
+  ctx.lineTo(306, 282);
+  ctx.closePath();
+  ctx.fill();
+
+  // body
+  ctx.fillStyle = "#fdfdfd";
+  ctx.strokeStyle = "#d0d0d0";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(352, 262, 52, 38, -0.18, 0, 7);
+  ctx.fill();
+  ctx.stroke();
+
+  // neck + head
+  ctx.strokeStyle = "#fdfdfd";
+  ctx.lineWidth = 20;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(382, 244);
+  ctx.quadraticCurveTo(418, 210, 442, 186);
+  ctx.stroke();
+
+  ctx.fillStyle = "#fdfdfd";
+  ctx.beginPath();
+  ctx.arc(450, 178, 22, 0, 7);
+  ctx.fill();
+
+  // long beak with pouch
+  ctx.fillStyle = "#f5a623";
+  ctx.beginPath();
+  ctx.moveTo(462, 172);
+  ctx.quadraticCurveTo(520, 176, 548, 196);
+  ctx.quadraticCurveTo(516, 206, 468, 190);   // pouch sag
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = "#d98e12";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // eye
+  ctx.fillStyle = "#222";
+  ctx.beginPath(); ctx.arc(456, 172, 3.4, 0, 7); ctx.fill();
+  ctx.fillStyle = "#fff";
+  ctx.beginPath(); ctx.arc(457.2, 170.8, 1.1, 0, 7); ctx.fill();
+
+  // wing reaching the handlebar
+  ctx.strokeStyle = "#ececec";
+  ctx.lineWidth = 15;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(382, 252);
+  ctx.quadraticCurveTo(470, 268, 540, 258);
+  ctx.stroke();
+  ctx.fillStyle = "#e2e2e2";
+  ctx.beginPath();
+  ctx.ellipse(380, 254, 26, 15, -0.35, 0, 7);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+/* ---------- animation loop ---------- */
+const t0 = performance.now();
+function frame(now) {
+  const t = (now - t0) / 1000;
+  const cadence = 2.2;                       // crank revolutions per second
+  const crankAngle = t * cadence * Math.PI * 2;
+  const wheelRot = t * cadence * 2 * Math.PI * 1.6; // wheels spin faster than cranks
+  const bob = Math.sin(t * cadence * Math.PI * 4) * 2.2;  // gentle body bob
+
+  ctx.clearRect(0, 0, W, H);
+  drawBackground(t);
+
+  const pedalA = {
+    x: BB.x + Math.cos(crankAngle) * CRANK_R,
+    y: BB.y + Math.sin(crankAngle) * CRANK_R,
+  };
+  const pedalB = {
+    x: BB.x + Math.cos(crankAngle + Math.PI) * CRANK_R,
+    y: BB.y + Math.sin(crankAngle + Math.PI) * CRANK_R,
+  };
+
+  // far leg (behind frame, darker) — hip slightly offset
+  drawLeg(HIP.x - 8, HIP.y - 4 + bob * 0.6, pedalB.x, pedalB.y, "#c98a2e", "#a06f22");
+
+  drawWheel(REAR.x, REAR.y, wheelRot);
+  drawWheel(FRONT.x, FRONT.y, wheelRot);
+  drawFrame();
+  drawDrivetrain(crankAngle, wheelRot);
+
+  drawPelican(t, bob);
+
+  // near leg (in front of frame)
+  drawLeg(HIP.x, HIP.y + bob, pedalA.x, pedalA.y, "#f0a63c", "#c07f1e");
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
